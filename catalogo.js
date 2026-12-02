@@ -37,11 +37,11 @@ const ATARDECER_ANTES_MIN = 150;
 // precio: euros por salida (todo el grupo), IVA y gasolina incluidos. null = a consultar.
 const SERVICIOS = {
   paseo: { nombre: 'Paseo por la costa', en: 'Coastal trip', horas: 4, modo: 'turno', turnos: ['manana', 'mediodia', 'tarde'], precio: 465 },
-  atardecer: { nombre: 'Puesta de sol', en: 'Sunset trip', horas: 3, modo: 'sol', precio: 350 },
-  delfines: { nombre: 'Avistamiento de delfines', en: 'Dolphin watching', horas: 4, modo: 'turno', turnos: ['manana'], precio: 350 },
+  atardecer: { nombre: 'Puesta de sol', en: 'Sunset trip', horas: 3, modo: 'sol', precio: 385 },
+  delfines: { nombre: 'Avistamiento de delfines', en: 'Dolphin watching', horas: 4, modo: 'turno', turnos: ['manana', 'tarde'], precio: 465 },
   pesca: { nombre: 'Pesca con el patrón (4 h)', en: 'Fishing with the skipper (4 h)', horas: 4, modo: 'turno', turnos: ['manana', 'mediodia', 'tarde'], precio: 399 },
   'pesca-8h': { nombre: 'Pesca con el patrón (8 h)', en: 'Fishing with the skipper (8 h)', horas: 8, modo: 'inicio', precio: 600 },
-  celebracion: { nombre: 'Celebración a bordo (4 h)', en: 'Celebration on board (4 h)', horas: 4, modo: 'turno', turnos: ['manana', 'mediodia', 'tarde'], precio: 350 },
+  celebracion: { nombre: 'Celebración a bordo (4 h)', en: 'Celebration on board (4 h)', horas: 4, modo: 'turno', turnos: ['manana', 'mediodia', 'tarde'], precio: 465 },
   'celebracion-6h': { nombre: 'Celebración a bordo (6 h)', en: 'Celebration on board (6 h)', horas: 6, modo: 'inicio', precio: 500 },
   // ultimaSalida: adelanta la última hora de zarpar (tirada larga hacia el este).
   dia: { nombre: 'Salida a Maro', en: 'Trip to Maro', horas: 6, modo: 'inicio', ultimaSalida: '14:00', precio: 600 }
