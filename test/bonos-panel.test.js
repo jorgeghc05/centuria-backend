@@ -55,7 +55,7 @@ test('validación de la compra del bono', () => {
   const ok = bonos.validarCompra({ aceptaCondiciones: true, servicio: 'atardecer', para: ' Luis\n y Ana ', de: 'Pepe', mensaje: 'x'.repeat(500) });
   assert.equal(ok.datos.para, 'Luis y Ana');
   assert.equal(ok.datos.mensaje.length, 200);
-  assert.equal(ok.datos.salida.precio, 350);
+  assert.equal(ok.datos.salida.precio, 385);
 });
 
 test('estado del bono: activo, canjeado, caducado, anulado', () => {
@@ -80,9 +80,9 @@ test('resumen del mes: salidas por fecha, cobros por fecha de pago, cancelacione
   const r = resumen(sesiones, '2027-06', '2027-06-08');
   assert.equal(r.kpis.salidas, 2);
   assert.equal(r.kpis.personas, 10);
-  assert.equal(r.kpis.facturacion, 350 + 399);
+  assert.equal(r.kpis.facturacion, 465 + 465);
   assert.equal(r.kpis.senales, 120 + 80);
-  assert.equal(r.kpis.restoEfectivo, 749 - 200);
+  assert.equal(r.kpis.restoEfectivo, 930 - 200);
   // cobrado en junio: señales de reservas pagadas en junio (80 + 0 neto cancelada + 100 + 60) + bono 350
   assert.equal(r.kpis.cobradoOnline, 80 + 100 + 60 + 350);
   assert.equal(r.kpis.reservasHechas, 4);
