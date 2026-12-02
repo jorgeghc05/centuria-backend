@@ -291,7 +291,8 @@ app.get('/salud', (_req, res) => res.json({ ok: true }));
 
 // Diagnóstico de la conexión con Google: qué cuenta usa, qué calendarios
 // busca y si los ve. No enseña claves.
-app.get('/api/diagnostico', LIMITES.diagnostico, async (_req, res) => {
+// Protegido con la clave del panel: enseña la cuenta de servicio y parte de los ids de calendario.
+app.get('/api/diagnostico', LIMITES.diagnostico, exigirClavePanel, async (_req, res) => {
   const tapar = id => (id.length > 16 ? `${id.slice(0, 6)}…${id.slice(-28)}` : id);
   const salida = { cuenta: null, origenClave: null, calendarios: [] };
   try {
