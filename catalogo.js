@@ -19,14 +19,15 @@
 
 // Franjas del día, hora de Madrid.
 const TURNOS = {
-  manana: { inicio: '08:30', fin: '12:30', nombre: 'Mañana' },
-  mediodia: { inicio: '12:30', fin: '16:30', nombre: 'Mediodía' },
-  tarde: { inicio: '17:00', fin: '21:00', nombre: 'Tarde' }
+  manana: { inicio: '10:00', fin: '14:00', nombre: 'Mañana' },
+  // Hueco entre la salida de mañana y la de tarde: no se ofrece, pero lo ocupan las salidas largas.
+  mediodia: { inicio: '14:00', fin: '16:00', nombre: 'Mediodía' },
+  tarde: { inicio: '16:00', fin: '20:00', nombre: 'Tarde' }
 };
 const ORDEN_TURNOS = ['manana', 'mediodia', 'tarde'];
 
 // Para las salidas con hora de inicio libre.
-const JORNADA = { primeraSalida: '08:30', ultimaVuelta: '21:00', pasoMinutos: 30 };
+const JORNADA = { primeraSalida: '10:00', ultimaVuelta: '20:00', pasoMinutos: 30 };
 
 // Puesta de sol: se calcula para el Real Club El Candado.
 const PUERTO = { lat: 36.7165, lon: -4.3505 };
@@ -36,15 +37,16 @@ const ATARDECER_ANTES_MIN = 150;
 
 // precio: euros por salida (todo el grupo), IVA y gasolina incluidos. null = a consultar.
 const SERVICIOS = {
-  paseo: { nombre: 'Paseo por la costa', en: 'Coastal trip', horas: 4, modo: 'turno', turnos: ['manana', 'mediodia', 'tarde'], precio: 465 },
+  paseo: { nombre: 'Paseo por la costa', en: 'Coastal trip', horas: 4, modo: 'turno', turnos: ['manana', 'tarde'], precio: 465 },
   atardecer: { nombre: 'Puesta de sol', en: 'Sunset trip', horas: 3, modo: 'sol', precio: 385 },
   delfines: { nombre: 'Avistamiento de delfines', en: 'Dolphin watching', horas: 4, modo: 'turno', turnos: ['manana', 'tarde'], precio: 465 },
-  pesca: { nombre: 'Pesca con el patrón (4 h)', en: 'Fishing with the skipper (4 h)', horas: 4, modo: 'turno', turnos: ['manana', 'mediodia', 'tarde'], precio: 399 },
-  'pesca-8h': { nombre: 'Pesca con el patrón (8 h)', en: 'Fishing with the skipper (8 h)', horas: 8, modo: 'inicio', precio: 600 },
-  celebracion: { nombre: 'Celebración a bordo (4 h)', en: 'Celebration on board (4 h)', horas: 4, modo: 'turno', turnos: ['manana', 'mediodia', 'tarde'], precio: 465 },
-  'celebracion-6h': { nombre: 'Celebración a bordo (6 h)', en: 'Celebration on board (6 h)', horas: 6, modo: 'inicio', precio: 500 },
+  pesca: { nombre: 'Pesca con el patrón (4 h)', en: 'Fishing with the skipper (4 h)', horas: 4, modo: 'turno', turnos: ['manana', 'tarde'], precio: 465 },
+  // La pesca larga puede salir antes (primeraSalida).
+  'pesca-6h': { nombre: 'Pesca con el patrón (6 h)', en: 'Fishing with the skipper (6 h)', horas: 6, modo: 'inicio', primeraSalida: '08:30', precio: 900 },
+  celebracion: { nombre: 'Celebración a bordo (4 h)', en: 'Celebration on board (4 h)', horas: 4, modo: 'turno', turnos: ['manana', 'tarde'], precio: 465 },
+  'celebracion-6h': { nombre: 'Celebración a bordo (6 h)', en: 'Celebration on board (6 h)', horas: 6, modo: 'inicio', precio: 900 },
   // ultimaSalida: adelanta la última hora de zarpar (tirada larga hacia el este).
-  dia: { nombre: 'Salida a Maro', en: 'Trip to Maro', horas: 6, modo: 'inicio', ultimaSalida: '14:00', precio: 600 }
+  dia: { nombre: 'Salida a Maro', en: 'Trip to Maro', horas: 6, modo: 'inicio', ultimaSalida: '14:00', precio: 900 }
 };
 
 /*
@@ -59,7 +61,7 @@ const SERVICIOS = {
 const EVENTOS = [
   {
     id: 'legion-2027',
-    precioPersona: 200,
+    precioPersona: 150,
     fecha: '2027-03-25',
     horario: { inicio: '08:30', fin: '12:30' },
     nombre: 'Desembarco de la Legión (Jueves Santo)',
@@ -77,7 +79,7 @@ const EVENTOS = [
   },
   {
     id: 'virgen-carmen-2027',
-    precioPersona: 160,
+    precioPersona: 200,
     fecha: '2027-07-16',
     horario: { inicio: '19:00', fin: '22:00' },
     nombre: 'Virgen del Carmen: procesión marítima',
@@ -86,7 +88,7 @@ const EVENTOS = [
   },
   {
     id: 'eclipse-2027',
-    precioPersona: 180,
+    precioPersona: 200,
     fecha: '2027-08-02',
     horario: { inicio: '09:30', fin: '12:00' },
     nombre: 'Eclipse total de sol desde el mar',
@@ -200,7 +202,7 @@ function opciones(servicio, fecha) {
     const lista = [];
     const porVuelta = aMinutos(JORNADA.ultimaVuelta) - duracion;
     const ultima = servicio.ultimaSalida ? Math.min(porVuelta, aMinutos(servicio.ultimaSalida)) : porVuelta;
-    for (let m = aMinutos(JORNADA.primeraSalida); m <= ultima; m += JORNADA.pasoMinutos) {
+    for (let m = aMinutos(servicio.primeraSalida || JORNADA.primeraSalida); m <= ultima; m += JORNADA.pasoMinutos) {
       lista.push(opcion(aHora(m), m, m + duracion));
     }
     return lista;
