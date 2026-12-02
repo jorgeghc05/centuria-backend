@@ -55,7 +55,7 @@ test('con hora: abre las franjas que cubre al menos a la mitad', () => {
 test('con hora: "Ocupado" cierra todas las franjas que toca, aunque sea un rato', () => {
   const r = calcular({
     ...JUNIO,
-    eventos: [todoElDia('Libre', '2027-06-20', '2027-06-21'), conHora('Ocupado', '2027-06-20T12:00', '2027-06-20T13:00')]
+    eventos: [todoElDia('Libre', '2027-06-20', '2027-06-21'), conHora('Ocupado', '2027-06-20T13:00', '2027-06-20T15:00')]
   });
   assert.deepEqual(r['2027-06-20'], { manana: 'cerrado', mediodia: 'cerrado', tarde: 'libre' });
 });
@@ -70,9 +70,9 @@ test('una reserva pagada ocupa las franjas de su hora real', () => {
     ...JUNIO,
     eventos: [
       todoElDia('Libre', '2027-06-01', '2027-06-04'),
-      reserva('2027-06-01T08:30', '2027-06-01T11:30'), // paseo de mañana
-      reserva('2027-06-02T09:00', '2027-06-02T17:00'), // 8 h: mañana y mediodía
-      reserva('2027-06-03T10:00', '2027-06-03T18:00') // 8 h: las tres
+      reserva('2027-06-01T10:00', '2027-06-01T14:00'), // paseo de mañana
+      reserva('2027-06-02T10:00', '2027-06-02T16:00'), // 6 h: mañana y mediodía
+      reserva('2027-06-03T11:00', '2027-06-03T17:00') // 6 h: las tres
     ]
   });
   assert.deepEqual(r['2027-06-01'], { manana: 'ocupado', mediodia: 'libre', tarde: 'libre' });
@@ -93,8 +93,8 @@ test('las fechas especiales se abren solas y solo valen para su evento', () => {
   assert.deepEqual(r['2027-08-02'], { manana: 'libre', mediodia: 'cerrado', tarde: 'cerrado', eventos: { manana: 'eclipse-2027' } });
   assert.equal(comprobarHueco(r, buscarServicio('eclipse-2027'), '2027-08-02', 'evento'), null);
   assert.ok(comprobarHueco(r, buscarServicio('paseo'), '2027-08-02', 'manana'));
-  // La de los submarinistas (10:00–13:00) ocupa mañana y mediodía
-  assert.deepEqual(r['2027-07-11'].eventos, { manana: 'virgen-submarinistas-2027', mediodia: 'virgen-submarinistas-2027' });
+  // La de los submarinistas (10:00–13:00) cae dentro de la mañana
+  assert.deepEqual(r['2027-07-11'].eventos, { manana: 'virgen-submarinistas-2027' });
 });
 
 test('"Cerrado" el día de un evento manda sobre el evento', () => {
@@ -107,24 +107,27 @@ test('primerDia oculta lo anterior', () => {
   assert.deepEqual(Object.keys(r), ['2027-06-03', '2027-06-04']);
 });
 
-test('salidas de 6 y 8 horas: horas de inicio y franjas que ocupan', () => {
+test('salidas de 6 horas: horas de inicio y franjas que ocupan', () => {
   const dia = opciones(buscarServicio('dia'), '2027-06-01');
-  assert.equal(dia[0].valor, '08:30');
-  assert.equal(dia.at(-1).valor, '13:00'); // la última vuelve a las 21:00
-  assert.deepEqual(dia.find(o => o.valor === '09:00').turnos, ['manana', 'mediodia']);
-  assert.deepEqual(dia.find(o => o.valor === '10:00').turnos, ['manana', 'mediodia', 'tarde']);
+  assert.equal(dia[0].valor, '10:00');
+  assert.equal(dia.at(-1).valor, '14:00'); // la última vuelve a las 20:00
+  assert.deepEqual(dia.find(o => o.valor === '10:00').turnos, ['manana', 'mediodia']);
+  assert.deepEqual(dia.find(o => o.valor === '10:30').turnos, ['manana', 'mediodia', 'tarde']);
   const seis = opciones(buscarServicio('celebracion-6h'), '2027-06-01');
-  assert.equal(seis.at(-1).valor, '15:00');
-  assert.deepEqual(seis.find(o => o.valor === '12:30').turnos, ['mediodia', 'tarde']);
+  assert.equal(seis.at(-1).valor, '14:00');
+  assert.deepEqual(seis.find(o => o.valor === '14:00').turnos, ['mediodia', 'tarde']);
+  // La pesca larga puede salir antes
+  assert.equal(opciones(buscarServicio('pesca-6h'), '2027-06-01')[0].valor, '08:30');
 });
 
 test('comprobarHueco con hora de inicio libre', () => {
   const r = { '2027-06-01': { manana: 'libre', mediodia: 'libre', tarde: 'ocupado' } };
   const dia = buscarServicio('dia');
-  assert.equal(comprobarHueco(r, dia, '2027-06-01', '09:00'), null); // 9–17 no toca la tarde
-  assert.ok(comprobarHueco(r, dia, '2027-06-01', '10:00')); // 10–18 sí
-  assert.ok(comprobarHueco(r, dia, '2027-06-01', '09:15')); // no es una hora ofrecida
-  assert.equal(comprobarHueco(r, buscarServicio('paseo'), '2027-06-01', 'mediodia'), null);
+  assert.equal(comprobarHueco(r, dia, '2027-06-01', '10:00'), null); // 10–16 no toca la tarde
+  assert.ok(comprobarHueco(r, dia, '2027-06-01', '10:30')); // 10:30–16:30 sí
+  assert.ok(comprobarHueco(r, dia, '2027-06-01', '10:15')); // no es una hora ofrecida
+  assert.equal(comprobarHueco(r, buscarServicio('paseo'), '2027-06-01', 'manana'), null);
+  assert.ok(comprobarHueco(r, buscarServicio('paseo'), '2027-06-01', 'mediodia')); // el mediodía ya no se ofrece
   assert.ok(comprobarHueco(r, buscarServicio('delfines'), '2027-06-01', 'tarde'));
 });
 
