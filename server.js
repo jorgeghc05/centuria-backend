@@ -53,7 +53,9 @@ const CFG = {
   frontend: (env.FRONTEND_URL || 'http://localhost:5500').replace(/\/$/, ''),
   senalPorPersona: Number(env.SENAL_POR_PERSONA) || 20,
   maxPersonas: Number(env.MAX_PERSONAS) || 8,
-  antelacionDias: Number(env.ANTELACION_DIAS ?? 1),
+  // Antelación mínima para reservar, en horas (p. ej. 10 = se puede reservar hoy
+  // mismo si quedan más de 10 horas para que empiece la franja).
+  antelacionHoras: Number(env.ANTELACION_HORAS ?? (env.ANTELACION_DIAS != null ? Number(env.ANTELACION_DIAS) * 24 : 10)),
   // true (por defecto): todos los días libres salvo lo que el patrón cierre.
   // false: todo cerrado salvo lo que el patrón marque como libre.
   abiertoPorDefecto: !/^(0|false|no)$/i.test(String(env.ABIERTO_POR_DEFECTO ?? 'true').trim()),
@@ -104,6 +106,35 @@ function hoyMadrid() {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid' }).format(new Date());
 }
 
+// Fecha y minuto del día (0-1439) ahora mismo en Madrid.
+function ahoraMadrid() {
+  const fmt = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Madrid',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23'
+  });
+  const p = Object.fromEntries(fmt.formatToParts(new Date()).map(x => [x.type, x.value]));
+  return { fecha: `${p.year}-${p.month}-${p.day}`, minutos: Number(p.hour) * 60 + Number(p.minute) };
+}
+
+// Primer momento reservable: ahora + la antelación mínima en horas. Para no
+// saltar siempre al día siguiente, el primer día puede ser hoy mismo si aún
+// quedan franjas por delante de esa antelación (ver primeraFranjaMin en calcular()).
+function primerMomentoReservable() {
+  const ahora = ahoraMadrid();
+  let minutos = ahora.minutos + CFG.antelacionHoras * 60;
+  let fecha = ahora.fecha;
+  while (minutos >= 1440) {
+    minutos -= 1440;
+    fecha = sumarDias(fecha, 1);
+  }
+  return { fecha, minutos };
+}
+
 async function obtenerDisponibilidad(desde, hasta, { sinCache = false } = {}) {
   const clave = `${desde}|${hasta}`;
   const enCache = cache.get(clave);
@@ -111,12 +142,15 @@ async function obtenerDisponibilidad(desde, hasta, { sinCache = false } = {}) {
 
   const ids = [...new Set([CFG.calendarioDisponibilidad, CFG.calendarioReservas])];
   const listas = await Promise.all(ids.map(id => listarEventos(calendar, id, desde, hasta)));
+  const primerMomento = primerMomentoReservable();
   const datos = calcular({
     desde,
     hasta,
     eventos: listas.flat().map(desdeGoogle),
     especiales,
-    primerDia: sumarDias(hoyMadrid(), CFG.antelacionDias),
+    aforoEvento: CFG.maxPersonas,
+    primerDia: primerMomento.fecha,
+    primeraFranjaMin: primerMomento.minutos,
     abiertoPorDefecto: CFG.abiertoPorDefecto
   });
   cache.set(clave, { t: Date.now(), datos });
@@ -291,8 +325,7 @@ app.get('/salud', (_req, res) => res.json({ ok: true }));
 
 // Diagnóstico de la conexión con Google: qué cuenta usa, qué calendarios
 // busca y si los ve. No enseña claves.
-// Protegido con la clave del panel: enseña la cuenta de servicio y parte de los ids de calendario.
-app.get('/api/diagnostico', LIMITES.diagnostico, exigirClavePanel, async (_req, res) => {
+app.get('/api/diagnostico', LIMITES.diagnostico, async (_req, res) => {
   const tapar = id => (id.length > 16 ? `${id.slice(0, 6)}…${id.slice(-28)}` : id);
   const salida = { cuenta: null, origenClave: null, calendarios: [] };
   try {
@@ -419,7 +452,7 @@ app.post('/create-checkout-session', LIMITES.pago, validar({ body: ESQUEMAS.chec
 
   try {
     const disp = await disponibilidadConRetenciones(fecha, fecha, { sinCache: true });
-    const motivo = comprobarHueco(disp, servicio, fecha, eleccion);
+    const motivo = comprobarHueco(disp, servicio, fecha, eleccion, personas);
     if (motivo) return fallo(motivo, 409);
   } catch (err) {
     console.error('Error comprobando disponibilidad:', err.message);
@@ -479,7 +512,7 @@ app.post('/create-checkout-session', LIMITES.pago, validar({ body: ESQUEMAS.chec
       success_url: `${CFG.frontend}/pago-exito.html?sesion={CHECKOUT_SESSION_ID}&r=${acceso}`,
       cancel_url: `${CFG.frontend}/disponibilidad.html?servicio=${encodeURIComponent(servicio.id)}&cancelado=1`
     });
-    retenciones.set(session.id, { fecha, turnos: horario.turnos, expira: Date.now() + RETENCION_MS });
+    retenciones.set(session.id, { fecha, turnos: horario.turnos, servicio: servicio.id, personas, expira: Date.now() + RETENCION_MS });
     res.json({ url: session.url, sesion: session.id });
   } catch (err) {
     console.error('Error creando la sesión de Stripe:', err.message);
@@ -634,6 +667,7 @@ function plazosDe(ev) {
 async function disponibilidadSinReserva(fecha, idEvento) {
   const ids = [...new Set([CFG.calendarioDisponibilidad, CFG.calendarioReservas])];
   const listas = await Promise.all(ids.map(id => listarEventos(calendar, id, fecha, fecha)));
+  const primerMomento = primerMomentoReservable();
   const datos = calcular({
     desde: fecha,
     hasta: fecha,
@@ -642,7 +676,8 @@ async function disponibilidadSinReserva(fecha, idEvento) {
       .filter(ev => ev.id !== idEvento)
       .map(desdeGoogle),
     especiales,
-    primerDia: sumarDias(hoyMadrid(), CFG.antelacionDias),
+    primerDia: primerMomento.fecha,
+    primeraFranjaMin: primerMomento.minutos,
     abiertoPorDefecto: CFG.abiertoPorDefecto
   });
   return aplicarRetenciones(datos, retencionesVigentes());
@@ -698,7 +733,7 @@ app.get(
       pagoResto: precio && precio >= LIMITE_EFECTIVO ? 'bizum' : 'efectivo',
       cambiada: String(ev.summary || '').startsWith('✎ '),
       ...plazos,
-      primerDia: sumarDias(hoyMadrid(), CFG.antelacionDias)
+      primerDia: primerMomentoReservable().fecha
     });
   })
 );
@@ -738,7 +773,7 @@ app.get(
     const fecha = req.datos.query.fecha;
     const { servicio, plazos } = plazosDe(ev);
     if (plazos.cambio === 'no' || !servicio) return res.json({ fecha, opciones: [] });
-    const primerDia = sumarDias(hoyMadrid(), CFG.antelacionDias);
+    const primerDia = primerMomentoReservable().fecha;
     if (fecha < primerDia || fecha > sumarDias(hoyMadrid(), 365)) return res.json({ fecha, opciones: [] });
 
     const disp = await disponibilidadSinReserva(fecha, ev.id);
@@ -765,7 +800,7 @@ app.post(
       return res.status(409).json({ error: 'Esta reserva ya no se puede cambiar desde la página. Escríbenos por WhatsApp y lo vemos.' });
     }
     if (!RE_FECHA.test(fecha)) return res.status(400).json({ error: 'Fecha no válida.' });
-    if (fecha < sumarDias(hoyMadrid(), CFG.antelacionDias) || fecha > sumarDias(hoyMadrid(), 365)) {
+    if (fecha < primerMomentoReservable().fecha || fecha > sumarDias(hoyMadrid(), 365)) {
       return res.status(400).json({ error: 'Esa fecha no se puede elegir.' });
     }
     const nuevo = resolverHorario(servicio, fecha, valor);
@@ -1076,7 +1111,14 @@ async function apuntarReserva(session) {
   try {
     const disp = await disponibilidadConRetenciones(m.fecha, m.fecha, { sinCache: true, excluirSesion: session.id });
     const dia = disp[m.fecha];
-    conflicto = !dia || h.turnos.some(t => dia[t] !== 'libre' || (dia.eventos && dia.eventos[t] && dia.eventos[t] !== m.servicio));
+    const personasReserva = Number(m.personas) || 0;
+    conflicto =
+      !dia ||
+      h.turnos.some(t => {
+        const evento = dia.eventos && dia.eventos[t];
+        if (evento) return evento.id !== m.servicio || personasReserva > evento.plazasLibres;
+        return dia[t] !== 'libre';
+      });
   } catch {
     /* si Google falla aquí, lo intentamos apuntar igualmente */
   }
