@@ -52,16 +52,18 @@ const CFG = {
   puerto: Number(env.PORT) || 3000,
   frontend: (env.FRONTEND_URL || 'http://localhost:5500').replace(/\/$/, ''),
   senalPorPersona: Number(env.SENAL_POR_PERSONA) || 20,
+  // Salidas privadas: señal fija por reserva (no depende del número de personas).
+  senalFija: Number(env.SENAL_FIJA) || 50,
   maxPersonas: Number(env.MAX_PERSONAS) || 8,
-  // Antelación mínima para reservar, en horas (p. ej. 10 = se puede reservar hoy
-  // mismo si quedan más de 10 horas para que empiece la franja).
-  antelacionHoras: Number(env.ANTELACION_HORAS ?? (env.ANTELACION_DIAS != null ? Number(env.ANTELACION_DIAS) * 24 : 10)),
+  // Antelación mínima para reservar, en horas (p. ej. 4 = se puede reservar hoy
+  // mismo si quedan más de 4 horas para que empiece la franja).
+  antelacionHoras: Number(env.ANTELACION_HORAS ?? (env.ANTELACION_DIAS != null ? Number(env.ANTELACION_DIAS) * 24 : 4)),
   // true (por defecto): todos los días libres salvo lo que el patrón cierre.
   // false: todo cerrado salvo lo que el patrón marque como libre.
   abiertoPorDefecto: !/^(0|false|no)$/i.test(String(env.ABIERTO_POR_DEFECTO ?? 'true').trim()),
   calendarioDisponibilidad: idsCalendarios(env).disponibilidad,
   calendarioReservas: idsCalendarios(env).reservas,
-  versionCondiciones: env.VERSION_CONDICIONES || '2026-11',
+  versionCondiciones: env.VERSION_CONDICIONES || '2026-12',
   panelClave: String(env.PANEL_CLAVE || '').trim(),
   // Recordatorios por email (Resend). Sin RESEND_API_KEY no se manda nada.
   resendKey: (env.RESEND_API_KEY || '').trim(),
@@ -79,6 +81,13 @@ const CFG = {
     .map(o => o.trim())
     .filter(Boolean)
 };
+
+// Señal que se cobra al reservar: en fechas especiales (barco compartido) es por
+// persona; en las salidas privadas es un importe fijo por reserva, sin pasar del total.
+function senalReserva(servicio, personas, total) {
+  if (servicio && servicio.tipo === 'evento') return personas * CFG.senalPorPersona;
+  return total ? Math.min(CFG.senalFija, total) : CFG.senalFija;
+}
 
 const stripe = Stripe(env.STRIPE_SECRET_KEY);
 
@@ -466,8 +475,8 @@ app.post('/create-checkout-session', LIMITES.pago, validar({ body: ESQUEMAS.chec
   const acceso = MiReserva.generarToken();
   const idioma = b.idioma === 'en' ? 'en' : 'es';
   const nombreServicio = idioma === 'en' ? servicio.en : servicio.nombre;
-  const importe = personas * CFG.senalPorPersona;
   const total = precioTotal(servicio, personas);
+  const importe = senalReserva(servicio, personas, total);
   const franjaTexto = `${horario.inicio}–${horario.fin}`;
 
   try {
@@ -714,7 +723,7 @@ app.get(
     const { servicio, h, plazos } = plazosDe(ev);
     const personas = Number(p.personas) || null;
     const precio = servicio && personas ? precioTotal(servicio, personas) : null;
-    const senal = Number(p.senal) || (personas ? personas * CFG.senalPorPersona : 0);
+    const senal = Number(p.senal) || (personas && servicio ? senalReserva(servicio, personas, precio) : 0);
     res.set('Cache-Control', 'no-store');
     res.json({
       servicio: p.servicio,
@@ -904,7 +913,7 @@ async function procesarRecordatorios({ prueba }) {
     const idioma = p.idioma === 'en' ? 'en' : 'es';
     const personas = Number(p.personas) || null;
     const precio = servicio && personas ? precioTotal(servicio, personas) : null;
-    const senal = Number(p.senal) || (personas ? personas * CFG.senalPorPersona : 0);
+    const senal = Number(p.senal) || (personas && servicio ? senalReserva(servicio, personas, precio) : 0);
     const clave = `${h.fecha}|${h.inicio}|${h.fin}`;
     if (!partes.has(clave)) partes.set(clave, prueba ? null : await parteDelMar(h.fecha, h.inicio, h.fin));
 
