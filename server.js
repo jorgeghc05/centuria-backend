@@ -36,7 +36,7 @@ const express = require('express');
 const cors = require('cors');
 const Stripe = require('stripe');
 
-const { SERVICIOS, EVENTOS, TURNOS, RE_HORA, buscarServicio, opciones, resolverHorario, precioTotal } = require('./lib/catalogo');
+const { SERVICIOS, EVENTOS, TURNOS, RE_HORA, buscarServicio, opciones, resolverHorario, precioTotal, precioConDescuento } = require('./lib/catalogo');
 const { calcular, comprobarHueco, aplicarRetenciones, desdeGoogle, sumarDias } = require('./lib/disponibilidad');
 const { crearCalendario, credencialesCuentaServicio, idsCalendarios, listarEventos } = require('./lib/google');
 const MiReserva = require('./lib/mireserva');
@@ -72,10 +72,18 @@ const CFG = {
   emailResponderA: env.EMAIL_RESPONDER_A || 'info@centuriaseaadventure.com',
   claveRecordatorios: (env.CLAVE_RECORDATORIOS || '').trim(),
   telefono: env.TELEFONO_CONTACTO || '+34 687 549 223',
-  codigos: (env.CODIGOS_DESCUENTO || '')
-    .split(',')
-    .map(c => c.trim().toUpperCase())
-    .filter(Boolean),
+  // CODIGOS_DESCUENTO: CODIGO o CODIGO:PORCENTAJE separados por comas. Sin porcentaje, 10 %.
+  descuentos: Object.fromEntries(
+    (env.CODIGOS_DESCUENTO || '')
+      .split(',')
+      .map(c => c.trim().toUpperCase())
+      .filter(Boolean)
+      .map(c => {
+        const [nombre, pct] = c.split(':');
+        const n = Number(pct);
+        return [nombre.trim(), Number.isFinite(n) && n > 0 && n <= 100 ? n : 10];
+      })
+  ),
   origenes: (env.ALLOWED_ORIGINS || 'https://centuria1710.netlify.app')
     .split(',')
     .map(o => o.trim())
@@ -432,7 +440,8 @@ app.get('/api/resenas', LIMITES.lectura, validar({ query: ESQUEMAS.resenas }), a
 
 app.post('/api/validar-codigo', LIMITES.codigo, validar({ body: ESQUEMAS.codigo }), (req, res) => {
   const codigo = String(req.datos.body.codigo || '').trim().toUpperCase();
-  res.json({ valido: Boolean(codigo) && CFG.codigos.includes(codigo) });
+  const valido = Boolean(codigo) && Object.hasOwn(CFG.descuentos, codigo);
+  res.json({ valido, descuento: valido ? CFG.descuentos[codigo] : 0 });
 });
 
 app.post('/create-checkout-session', LIMITES.pago, validar({ body: ESQUEMAS.checkout }), async (req, res) => {
@@ -475,7 +484,8 @@ app.post('/create-checkout-session', LIMITES.pago, validar({ body: ESQUEMAS.chec
   const acceso = MiReserva.generarToken();
   const idioma = b.idioma === 'en' ? 'en' : 'es';
   const nombreServicio = idioma === 'en' ? servicio.en : servicio.nombre;
-  const total = precioTotal(servicio, personas);
+  const descuentoPct = Object.hasOwn(CFG.descuentos, codigo) ? CFG.descuentos[codigo] : 0;
+  const total = precioConDescuento(servicio, personas, descuentoPct);
   const importe = senalReserva(servicio, personas, total);
   const franjaTexto = `${horario.inicio}–${horario.fin}`;
 
@@ -510,7 +520,8 @@ app.post('/create-checkout-session', LIMITES.pago, validar({ body: ESQUEMAS.chec
         personas: String(personas),
         nombre,
         extras: extras.join(', ').slice(0, 400) || '-',
-        codigo: CFG.codigos.includes(codigo) ? codigo : '-',
+        codigo: Object.hasOwn(CFG.descuentos, codigo) ? codigo : '-',
+        descuento_pct: String(descuentoPct),
         notas: String(b.notas || '').slice(0, 450) || '-',
         condiciones_version: CFG.versionCondiciones,
         condiciones_aceptadas: new Date().toISOString(),
@@ -722,7 +733,7 @@ app.get(
     const p = ev.extendedProperties.private;
     const { servicio, h, plazos } = plazosDe(ev);
     const personas = Number(p.personas) || null;
-    const precio = servicio && personas ? precioTotal(servicio, personas) : null;
+    const precio = servicio && personas ? precioConDescuento(servicio, personas, p.descuento) : null;
     const senal = Number(p.senal) || (personas && servicio ? senalReserva(servicio, personas, precio) : 0);
     res.set('Cache-Control', 'no-store');
     res.json({
@@ -913,7 +924,7 @@ async function procesarRecordatorios({ prueba }) {
     const servicio = buscarServicio(p.servicio);
     const idioma = p.idioma === 'en' ? 'en' : 'es';
     const personas = Number(p.personas) || null;
-    const precio = servicio && personas ? precioTotal(servicio, personas) : null;
+    const precio = servicio && personas ? precioConDescuento(servicio, personas, p.descuento) : null;
     const senal = Number(p.senal) || (personas && servicio ? senalReserva(servicio, personas, precio) : 0);
     const clave = `${h.fecha}|${h.inicio}|${h.fin}`;
     if (!partes.has(clave)) partes.set(clave, prueba ? null : await parteDelMar(h.fecha, h.inicio, h.fin));
@@ -1135,7 +1146,9 @@ async function apuntarReserva(session) {
 
   const cliente = session.customer_details || {};
   const total = ((session.amount_total || 0) / 100).toFixed(2);
-  const precio = precioTotal(servicio, Number(m.personas));
+  const descuentoPct = Number(m.descuento_pct) || 0;
+  const precioBase = precioTotal(servicio, Number(m.personas));
+  const precio = precioConDescuento(servicio, Number(m.personas), descuentoPct);
   const acceso = MiReserva.RE_TOKEN.test(m.acceso || '') ? m.acceso : MiReserva.generarToken();
 
   const descripcionBase = [
@@ -1150,6 +1163,7 @@ async function apuntarReserva(session) {
     `Notas: ${m.notas}`,
     '',
     `Precio: ${precio ? `${precio} € (IVA y gasolina incluidos)${servicio.precioPersona ? `, ${servicio.precioPersona} €/persona` : ''}` : 'a consultar'}`,
+    ...(precio && precioBase && precio !== precioBase ? [`Descuento código ${m.codigo} (${descuentoPct} %): ${precioBase} € → ${precio} €`] : []),
     `Señal pagada online: ${total} €`,
     precio && precio >= LIMITE_EFECTIVO
       ? `Resto: ${(precio - Number(total)).toFixed(2)} € por BIZUM o TRANSFERENCIA (1.000 € o más: no se puede cobrar en efectivo)`
@@ -1184,6 +1198,7 @@ async function apuntarReserva(session) {
           personas: String(m.personas || ''),
           extras: (m.extras_ids || '').slice(0, 450),
           senal: total,
+          descuento: String(precio && precioBase && precio !== precioBase ? descuentoPct : 0),
           idioma: m.idioma === 'en' ? 'en' : 'es',
           cambiosTardios: '0',
           // Para el recordatorio por email (lib/recordatorio.js)
