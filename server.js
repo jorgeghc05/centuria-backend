@@ -760,6 +760,7 @@ app.put(
     const p = ev.extendedProperties.private;
     const texto = extras.map(x => x.nombre).join(', ') || '-';
     let descripcion = MiReserva.reemplazarLinea(ev.description, 'Extras: ', texto);
+    descripcion = MiReserva.actualizarCobroExtras(descripcion, extras.map(x => x.id));
     descripcion = MiReserva.anotarCambio(descripcion, `extras → ${texto}`);
     await calendar.events.patch({
       calendarId: CFG.calendarioReservas,
@@ -1137,7 +1138,7 @@ async function apuntarReserva(session) {
   const precio = precioTotal(servicio, Number(m.personas));
   const acceso = MiReserva.RE_TOKEN.test(m.acceso || '') ? m.acceso : MiReserva.generarToken();
 
-  const descripcion = [
+  const descripcionBase = [
     `Cliente: ${m.nombre}`,
     `Teléfono: ${cliente.phone || '-'}`,
     `Email: ${cliente.email || '-'}`,
@@ -1159,6 +1160,7 @@ async function apuntarReserva(session) {
     '',
     `Página del cliente (puedes reenviársela): ${CFG.frontend}/tu-salida.html?r=${acceso}`
   ].join('\n');
+  const descripcion = MiReserva.actualizarCobroExtras(descripcionBase, String(m.extras_ids || '').split(',').filter(Boolean));
 
   await calendar.events.insert({
     calendarId,
