@@ -241,6 +241,8 @@ app.post('/api/webhook', express.raw({ type: 'application/json' }), async (req, 
     const m = event.data.object.metadata;
     console.log(`Bono regalo pagado: ${m.codigo} · ${m.servicio} · para ${m.para}`);
     sesionesCache.t = 0;
+    // Emails del bono (al comprador y al patrón). No bloquean ni rompen nada si fallan.
+    avisarBonoPagado(event.data.object).catch(err => console.error('No se pudo enviar el email del bono:', err.message));
     return res.json({ received: true });
   }
 
@@ -900,6 +902,35 @@ async function mandarEmail({ para, asunto, html, texto, idempotencia }) {
   if (!res.ok) {
     const detalle = await res.text().catch(() => '');
     throw new Error(`Resend ${res.status}: ${detalle.slice(0, 200)}`);
+  }
+}
+
+// Emails al pagarse un bono regalo: el comprador recibe el enlace del bono (por si
+// cierra la página) y el patrón recibe el aviso con el código para poder canjearlo.
+async function avisarBonoPagado(session) {
+  if (!CFG.resendKey) return;
+  const m = session.metadata || {};
+  const en = m.idioma === 'en';
+  const salida = bonos.buscarRegalable(m.servicio);
+  const nombreSalida = salida ? (en ? salida.en : salida.nombre) : String(m.servicio || '');
+  const enlace = `${CFG.frontend}/regalo.html?sesion=${session.id}`;
+  const email = session.customer_details && session.customer_details.email;
+  const mensaje = m.mensaje && m.mensaje !== '-' ? m.mensaje : '';
+
+  if (email) {
+    const asunto = en ? `Your Centuria gift voucher · ${m.codigo}` : `Tu bono regalo de Centuria · ${m.codigo}`;
+    const texto = en
+      ? `Thank you for your gift!\n\nVoucher for ${m.para}: ${nombreSalida}\nCode: ${m.codigo}\nValid until: ${m.caduca}\n\nYour voucher, ready to print, save as PDF or forward: ${enlace}\n\nTo book, ${m.para} just needs to reply to this email or message us on WhatsApp with the code, and we will pick the day together with the skipper. Departure from Puerto Deportivo El Candado, Málaga.\n\nCenturia Sea Adventure`
+      : `¡Gracias por tu regalo!\n\nBono para ${m.para}: ${nombreSalida}\nCódigo: ${m.codigo}\nVálido hasta el: ${m.caduca}\n\nTu bono, listo para imprimir, guardar en PDF o reenviar: ${enlace}\n\nPara reservar, ${m.para} solo tiene que responder a este correo o escribirnos por WhatsApp con el código, y elegimos el día con el patrón. Salida desde el Puerto Deportivo El Candado, Málaga.\n\nCenturia Sea Adventure`;
+    await mandarEmail({ para: email, asunto, texto, idempotencia: `bono-${session.id}-comprador` });
+  }
+
+  for (const para of CFG.emailAvisoReservas) {
+    const asunto = `Bono regalo vendido: ${m.codigo} · ${nombreSalida} · para ${m.para}`;
+    const texto = `Se ha vendido un bono regalo.\n\nCódigo: ${m.codigo}\nSalida: ${nombreSalida}\nPara: ${m.para}\nDe parte de: ${m.de}${mensaje ? `\nMensaje: ${mensaje}` : ''}\nVálido hasta: ${m.caduca}\nEmail del comprador: ${email || '(no disponible)'}\n\nCuando quien lo recibe te escriba con el código, compruébalo y márcalo como canjeado en el panel.\nBono: ${enlace}`;
+    mandarEmail({ para, asunto, texto, idempotencia: `bono-${session.id}-${para}` }).catch(err =>
+      console.error('No se pudo avisar del bono por email:', err.message)
+    );
   }
 }
 
