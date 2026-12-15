@@ -70,6 +70,8 @@ const CFG = {
   resendUrl: env.RESEND_API_URL || 'https://api.resend.com/emails',
   emailRemitente: env.EMAIL_REMITENTE || 'Centuria Sea Adventure <reservas@centuriaseaadventure.com>',
   emailResponderA: env.EMAIL_RESPONDER_A || 'info@centuriaseaadventure.com',
+  // Aviso al patrón por email en cada reserva pagada (varios destinatarios separados por comas). Vacío = no se avisa.
+  emailAvisoReservas: (env.EMAIL_AVISO_RESERVAS || '').split(',').map(e => e.trim()).filter(e => /^[^@\s]+@[^@\s]+$/.test(e)),
   claveRecordatorios: (env.CLAVE_RECORDATORIOS || '').trim(),
   telefono: env.TELEFONO_CONTACTO || '+34 687 549 223',
   // CODIGOS_DESCUENTO: CODIGO o CODIGO:PORCENTAJE separados por comas. Sin porcentaje, 10 %.
@@ -1211,6 +1213,17 @@ async function apuntarReserva(session) {
   cache.clear();
   retenciones.delete(session.id);
   console.log(`Reserva apuntada: ${m.fecha} ${h.inicio}-${h.fin} ${m.nombre}${conflicto ? ' (CONFLICTO)' : ''}`);
+
+  // Aviso al patrón (no bloquea ni rompe la reserva si falla).
+  if (CFG.resendKey && CFG.emailAvisoReservas.length) {
+    const asunto = `${conflicto ? 'CONFLICTO · ' : ''}Nueva reserva: ${m.fecha} · ${servicio.nombre} · ${m.nombre} (${m.personas})`;
+    const texto = `Nueva reserva pagada${conflicto ? ' (¡CONFLICTO con otra reserva o día cerrado: revisa y devuelve la señal o recoloca!)' : ''}\n\n${descripcion}`;
+    for (const para of CFG.emailAvisoReservas) {
+      mandarEmail({ para, asunto, texto, idempotencia: `aviso-${session.id}-${para}` }).catch(err =>
+        console.error('No se pudo avisar de la reserva por email:', err.message)
+      );
+    }
+  }
 }
 
 // JSON mal formado o demasiado grande: respuesta clara en vez de la página de error de Express.
