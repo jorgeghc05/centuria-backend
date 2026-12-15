@@ -981,6 +981,7 @@ async function procesarRecordatorios({ prueba }) {
       idioma,
       nombre: MiReserva.primerNombre(p.nombre || (/^Cliente: (.+)$/m.exec(ev.description || '') || [])[1]),
       salida: servicio ? (idioma === 'en' ? servicio.en : servicio.nombre) : p.servicio,
+      noche: p.servicio === 'fuegos-feria-2027',
       fecha: h.fecha,
       inicio: h.inicio || '08:30',
       fin: h.fin,
