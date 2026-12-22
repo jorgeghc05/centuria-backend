@@ -328,6 +328,7 @@ const ESQUEMAS = {
     para: v.texto({ min: 1, max: 60, mensaje: 'Falta el nombre de quien recibe el regalo.' }),
     de: v.texto({ min: 1, max: 60, mensaje: 'Falta tu nombre (de parte de quién es el regalo).' }),
     mensaje: v.opcional(v.texto({ max: 200, multilinea: true })),
+    codigoDescuento: v.opcional(v.texto({ max: 40 })),
     idioma: v.opcional(v.enumerado(['es', 'en']))
   }),
   bonoSesion: v.objeto({ sesion: v.texto({ min: 1, max: 220, mensaje: 'Enlace de bono no válido.' }) }),
@@ -571,7 +572,13 @@ app.get('/api/bono/salidas', LIMITES.lectura, (_req, res) => {
 app.post('/api/bono/checkout', LIMITES.bono, validar({ body: ESQUEMAS.bonoCheckout }), async (req, res) => {
   const r = bonos.validarCompra(req.datos.body);
   if (r.error) return res.status(400).json({ error: r.error });
-  const { salida, para, de, mensaje, idioma } = r.datos;
+  const { salida, para, de, mensaje, idioma, codigoDescuento } = r.datos;
+  // Código de descuento opcional: si lo escriben y no existe, se avisa en vez de cobrar de más.
+  if (codigoDescuento && !Object.hasOwn(CFG.descuentos, codigoDescuento)) {
+    return res.status(400).json({ error: idioma === 'en' ? 'Invalid discount code.' : 'Código de descuento no válido.' });
+  }
+  const descuentoPct = codigoDescuento ? CFG.descuentos[codigoDescuento] : 0;
+  const importe = Math.max(1, Math.round((salida.precio * (100 - Math.min(descuentoPct, 100))) / 100));
   const codigo = bonos.generarCodigo();
   const emitido = hoyMadrid();
   const caduca = bonos.caducidad(emitido);
@@ -583,6 +590,8 @@ app.post('/api/bono/checkout', LIMITES.bono, validar({ body: ESQUEMAS.bonoChecko
     para,
     de,
     mensaje: mensaje || '-',
+    codigo_descuento: descuentoPct ? codigoDescuento : '-',
+    descuento_pct: String(descuentoPct),
     emitido,
     caduca,
     idioma,
@@ -599,7 +608,7 @@ app.post('/api/bono/checkout', LIMITES.bono, validar({ body: ESQUEMAS.bonoChecko
           quantity: 1,
           price_data: {
             currency: 'eur',
-            unit_amount: salida.precio * 100,
+            unit_amount: importe * 100,
             product_data: {
               name: idioma === 'en' ? `Gift voucher · ${nombre}` : `Bono regalo · ${nombre}`,
               description:
